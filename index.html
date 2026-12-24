@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#131722">
+<title>Мой дневник</title>
+<meta name="claude:search" content="Электронный школьный дневник в тёмном стиле. Можно вести расписание уроков, записывать домашние задания, оценки со средним баллом, заметки и цели.">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600&family=Onest:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#131722;--card:#1d2331;--line:#2e3649;--text:#e9ecf5;--dim:#98a1b8;--acc:#b9a8ff;--ok:#7fe0b5;--bad:#ff9a9a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 Onest,system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px 16px 100px}
+h1{font:600 26px Unbounded,system-ui,sans-serif;margin:8px 0 16px}
+h2{font:600 16px Unbounded,system-ui,sans-serif;margin:24px 0 8px}
+button,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc)}
+.row{display:flex;gap:8px;align-items:center}
+.grow{flex:1;min-width:0}
+.week{justify-content:space-between;margin-bottom:8px;color:var(--dim)}
+.days{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.days button{padding:8px 0;line-height:1.2}
+.days small{display:block;color:var(--dim)}
+.on,.days .on small{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.item{border-bottom:1px solid var(--line);padding:12px 0}
+.item input[type=text]{width:100%;margin-top:6px}
+.done input[type=text]{text-decoration:line-through;color:var(--dim)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--ok);flex:none}
+.x{background:none;border:0;color:var(--dim)}
+.add{margin-top:12px}
+.grade{color:var(--ok);font-weight:600}
+.low{color:var(--bad)}
+.empty{color:var(--dim);padding:12px 0}
+textarea{width:100%;min-height:140px}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;gap:8px;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;max-width:180px}
+body{background:radial-gradient(120% 60% at 50% 0,#272650,var(--bg) 70%) fixed var(--bg)}
+.item{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:10px}
+button{transition:transform .15s,background .2s}
+button:active{transform:scale(.93)}
+nav button{display:flex;flex-direction:column;align-items:center;gap:2px;border:0;font-size:13px;border-radius:14px}
+nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav .on svg{animation:hop .6s ease}
+nav .on path{stroke-dasharray:1;animation:draw .8s ease}
+input:checked{animation:pop .35s ease}
+@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes hop{40%{transform:translateY(-5px) rotate(-8deg) scale(1.15)}70%{transform:rotate(5deg)}}
+@keyframes pop{50%{transform:scale(1.4)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+const KEY='dnevnik-v1', DAYS=['Пн','Вт','Ср','Чт','Пт','Сб'];
+let S={lessons:[[],[],[],[],[],[]],hw:{},grades:{},goals:[],notes:''};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+let saveFail=false;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){if(!saveFail){saveFail=true;render()}}};
+let tab=0, week=0, day=(new Date().getDay()+6)%7;
+if(day>5){day=0;week=1}
+
+function el(tag,props={},...kids){
+  const n=Object.assign(document.createElement(tag),props);
+  n.append(...kids);return n;
+}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+function dateOf(i){const d=new Date();d.setDate(d.getDate()-(d.getDay()+6)%7+week*7+i);return d}
+const iso=d=>d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
+const fmt=d=>d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
+
+function delBtn(fn){
+  const b=el('button',{className:'x',textContent:'✕',ariaLabel:'Удалить'});
+  b.onclick=()=>{if(b.dataset.sure){fn();save();render()}else{b.dataset.sure=1;b.textContent='Удалить?'}};
+  return b;
+}
+function adder(placeholder,fn,label='Добавить',type='text'){
+  const i=el('input',{className:'grow',placeholder,type});
+  if(type==='number'){i.min=1;i.max=12}
+  const go=()=>{const v=i.value.trim();if(v&&fn(v)!==false){save();render()}};
+  i.onkeydown=e=>{if(e.key==='Enter')go()};
+  return el('div',{className:'row add'},i,el('button',{textContent:label,onclick:go}));
+}
+
+function diary(a){
+  const w=(t,d)=>el('button',{textContent:t,ariaLabel:d>0?'Следующая неделя':'Прошлая неделя',onclick:()=>{week+=d;render()}});
+  a.append(el('h1',{textContent:'Дневник'}),
+    el('div',{className:'row week'},w('‹',-1),el('span',{textContent:fmt(dateOf(0))+' – '+fmt(dateOf(5))}),w('›',1)),
+    el('div',{className:'days'},...DAYS.map((n,i)=>el('button',{className:i===day?'on':'',onclick:()=>{day=i;render()}},n,el('small',{textContent:dateOf(i).getDate()})))));
+  const list=S.lessons[day], date=iso(dateOf(day));
+  if(!list.length)a.append(el('div',{className:'empty',textContent:'Добавь первый урок — расписание будет повторяться каждую неделю.'}));
+  list.forEach((l,n)=>{
+    const k=date+'|'+l.id, h=S.hw[k]||{t:'',d:false};
+    const box=el('div',{className:'item'+(h.d?' done':'')});
+    const c=el('input',{type:'checkbox',checked:h.d,ariaLabel:'Сделано'});
+    c.onchange=()=>{h.d=c.checked;S.hw[k]=h;box.classList.toggle('done',h.d);save()};
+    const t=el('input',{type:'text',value:h.t,placeholder:'Домашнее задание'});
+    t.oninput=()=>{h.t=t.value;S.hw[k]=h;save()};
+    box.append(el('div',{className:'row'},c,el('b',{className:'grow',textContent:(n+1)+'. '+l.name}),delBtn(()=>list.splice(n,1))),t);
+    a.append(box);
+  });
+  a.append(adder('Название урока',v=>{list.push({id:uid(),name:v})}));
+}
+
+function grades(a){
+  a.append(el('h1',{textContent:'Оценки'}));
+  const names=[...new Set([...S.lessons.flat().map(l=>l.name),...Object.keys(S.grades)])];
+  if(!names.length)a.append(el('div',{className:'empty',textContent:'Добавь предмет ниже или уроки в расписание.'}));
+  names.forEach(name=>{
+    const g=Object.hasOwn(S.grades,name)?S.grades[name]:[];
+    const avg=g.length?(g.reduce((x,y)=>x+y,0)/g.length).toFixed(2):'—';
+    const marks=el('div',{className:'row'},...g.map(v=>el('span',{className:'grade',textContent:v})));
+    marks.style.flexWrap='wrap';
+    const top=el('div',{className:'row'},el('b',{className:'grow',textContent:name}),el('span',{textContent:'Средний: '+avg}));
+    const box=el('div',{className:'item'},top,marks,adder('Новая оценка',v=>{
+      const x=Number(v);if(!Number.isInteger(x)||x<1||x>12)return false;
+      S.grades[name]=[...g,x]},'Поставить','number'));
+    if(g.length)box.append(delBtnLast(name));
+    a.append(box);
+  });
+  a.append(adder('Новый предмет',v=>{if(!Object.hasOwn(S.grades,v))S.grades[v]=[]}));
+}
+function delBtnLast(name){
+  return el('button',{className:'x',textContent:'Убрать последнюю оценку',onclick:()=>{S.grades[name].pop();save();render()}});
+}
+
+function notes(a){
+  a.append(el('h1',{textContent:'Цели и заметки'}),el('h2',{textContent:'Цели'}));
+  S.goals.forEach((g,n)=>{
+    const c=el('input',{type:'checkbox',checked:g.d,ariaLabel:'Достигнуто'});
+    c.onchange=()=>{g.d=c.checked;save()};
+    a.append(el('div',{className:'item row'},c,el('span',{className:'grow',textContent:g.t}),delBtn(()=>S.goals.splice(n,1))));
+  });
+  a.append(adder('Например: закрыть четверть без троек',v=>{S.goals.push({t:v,d:false})}),el('h2',{textContent:'Заметки'}));
+  const t=el('textarea',{value:S.notes,placeholder:'Всё, что не хочется забыть'});
+  t.oninput=()=>{S.notes=t.value;save()};
+  a.append(t);
+}
+
+function render(){
+  const a=document.getElementById('app');a.textContent='';
+  if(saveFail)a.append(el('div',{className:'low',textContent:'Не получается сохранить: записи пропадут после закрытия.'}));
+  [diary,grades,notes][tab](a);
+  const icons=['M12 6C9 4 6 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1v14','M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z','M5 21V4c5-3 9 3 14 0v11c-5 3-9-3-14 0'];
+  document.getElementById('nav').replaceChildren(...['Дневник','Оценки','Цели'].map((n,i)=>{
+    const b=el('button',{className:i===tab?'on':'',onclick:()=>{tab=i;render();scrollTo(0,0)}});
+    b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path pathLength="1" d="'+icons[i]+'"/></svg>';
+    b.append(n);return b;
+  }));
+}
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
